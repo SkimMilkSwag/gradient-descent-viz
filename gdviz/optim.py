@@ -1,4 +1,6 @@
 """From-scratch first-order optimizers on scalar and vector problems."""
+import json
+
 import numpy as np
 
 
@@ -405,3 +407,33 @@ def benchmark_table(results: dict, header="Benchmark (tol=1e-6)") -> str:
     for label, (iters, ok) in results.items():
         lines.append(f"| {label} | {iters} | {'yes' if ok else 'no'} |")
     return "\n".join(lines)
+
+
+def convergence_report(results: dict) -> str:
+    """Summarize a benchmark result set as JSON.
+
+    ``results`` is the same mapping :func:`benchmark_table` takes — label ->
+    (iters, converged). Emits an object with per-method iteration counts and
+    convergence booleans plus two derived fields:
+
+    * ``converged`` — labels whose runs reached tol, sorted alphabetically;
+    * ``fastest_converged`` — the label with the fewest iterations among the
+      converged runs (ties broken alphabetically), or ``null`` when no run
+      converged.
+
+    The point is a machine-readable twin of the markdown table: one
+    ``python -m gdviz --json`` away from being diffable in CI, piped into a
+    dashboard, or asserted on in a test.
+    """
+    payload = {
+        "methods": {label: {"iterations": iters, "converged": ok}
+                    for label, (iters, ok) in results.items()},
+    }
+    converged = sorted(label for label, (_, ok) in results.items() if ok)
+    payload["converged"] = converged
+    if converged:
+        best = min(converged, key=lambda l: (results[l][0], l))
+    else:
+        best = None
+    payload["fastest_converged"] = best
+    return json.dumps(payload, indent=2)

@@ -12,6 +12,7 @@ from .optim import (
     benchmark,
     benchmark_table,
     converged_at_tol,
+    convergence_report,
     gradient_descent_vec,
     newton_vec,
     newton_vec_damped,
@@ -52,6 +53,16 @@ def main(argv=None):
         help=(
             "method(s) to run on the scalar x^2 bowl (repeatable); "
             f"choices: {', '.join(sorted(OPTIMIZERS))}; default: all"
+        ),
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help=(
+            "machine-readable output: replace the pretty-printed JSON report "
+            "with the benchmark results as a single JSON object (per-method "
+            "iteration counts + convergence, plus converged/fastest_converged "
+            "summaries); the markdown table and convergence plot are skipped"
         ),
     )
     args = parser.parse_args(argv)
@@ -121,6 +132,13 @@ def main(argv=None):
         label: {"iterations": iters, "converged": ok}
         for label, (iters, ok) in bench_results.items()
     }
+    if args.json:
+        # --json: one machine-readable document for the whole run — the
+        # benchmark table's rows plus its derived summaries. The markdown
+        # table and convergence plot are skipped so stdout stays parseable.
+        print(convergence_report(bench_results))
+        return
+
     print(json.dumps(report, indent=2))
     print()
     print(benchmark_table(bench_results))
