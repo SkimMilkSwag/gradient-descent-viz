@@ -73,9 +73,30 @@ Without the flag the demo runs all five, as before. Passing the same
 `--optimizer` twice is an error (it would double-count the run), and an
 unrecognized choice falls out of argparse's `choices` list with a usage message.
 
+### Machine-readable output (`--json`)
+
+By default the demo prints a pretty-printed JSON report, a markdown benchmark
+table, and writes `convergence.png`. With `--json` the run instead prints a
+single JSON object covering the whole benchmark — one parseable document on
+stdout, nothing else:
+
+```bash
+python -m gdviz --json | python3 -c "import json,sys; print(json.load(sys.stdin)['fastest_converged'])"
+# -> newton
+```
+
+The document carries per-method `iterations` / `converged` rows (the same
+numbers as the markdown table), plus two derived summaries: `converged` (the
+methods that reached tol, sorted) and `fastest_converged` (the converged method
+with the fewest iterations — `null` when no run converges). The markdown table
+and plot are skipped so stdout stays clean for piping into CI, dashboards, or
+a diff. The report is produced by `gdviz.optim.convergence_report`, which takes
+the same `{label: (iters, converged)}` mapping `benchmark()` returns and is the
+library-level entry point if you're running the benchmark yourself.
+
 ## What's here
 
-- `gdviz/optim.py` — scalar `gradient_descent` (with optional momentum/velocity), `newton`, plus polynomial bowl helpers; vector `gradient_descent_vec` / `newton_vec`; an **Armijo backtracking line search** (`armijo_alpha`) and a line-search descent runner (`gradient_descent_linesearch`); **L-BFGS** from scratch (two-loop recursion + Armijo line search, `l_bfgs`); **damped Newton** with an Armijo step size (`newton_vec_damped`, steepest-descent fallback when the Hessian is indefinite at the current point); the 2D **Rosenbrock** benchmark (`rosenbrock`, `grad_rosenbrock`, `hess_rosenbrock`); and a `benchmark` runner + `benchmark_table` for printing method-vs-iteration-count markdown tables
+- `gdviz/optim.py` — scalar `gradient_descent` (with optional momentum/velocity), `newton`, plus polynomial bowl helpers; vector `gradient_descent_vec` / `newton_vec`; an **Armijo backtracking line search** (`armijo_alpha`) and a line-search descent runner (`gradient_descent_linesearch`); **L-BFGS** from scratch (two-loop recursion + Armijo line search, `l_bfgs`); **damped Newton** with an Armijo step size (`newton_vec_damped`, steepest-descent fallback when the Hessian is indefinite at the current point); the 2D **Rosenbrock** benchmark (`rosenbrock`, `grad_rosenbrock`, `hess_rosenbrock`); and a `benchmark` runner + `benchmark_table` for printing method-vs-iteration-count markdown tables, plus `convergence_report` (the JSON twin of that table — per-method rows + converged / fastest-converged summaries)
 - `gdviz/adam.py` — **Adam** (Kingma & Ba 2015): bias-corrected first/second moment estimates with per-coordinate adaptive steps (`adam_vec`, scalar wrapper `adam`). No line search — the adaptive step size is the point; it's the workhorse of deep learning and a useful contrast to both fixed-step descent and quasi-Newton methods
 - `gdviz/rmsprop.py` — **RMSProp**: per-coordinate steps normalized by the root of an EMA of squared gradients, with *no* momentum term and no bias correction (`rmsprop_vec`, scalar wrapper `rmsprop`). The deliberate contrast to Adam: where Adam divides a bias-corrected momentum estimate by a bias-corrected RMS, RMSProp divides the raw gradient by an uncorrected RMS. On the stretched 100*x²+y² bowl that means the same global lr survives the scale mismatch without diverging (where fixed-step GD blows up), but without momentum to damp it the run settles into a flat limit cycle on the steep axis instead of converging — the tests pin that gap against `adam_vec` on identical budgets
 - `gdviz/plot.py` — optional convergence plotting (gracefully skipped without matplotlib)
