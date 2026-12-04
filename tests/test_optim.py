@@ -335,14 +335,48 @@ def test_benchmark_table_format():
         "newton": (6, True),
         "diverged_method": (100, False),
     }
-    table = benchmark_table(results)
+    table = benchmark_table(results, sort_by=None)
     lines = table.splitlines()
     assert lines[2] == "| method | iterations | converged |"
     assert lines[3] == "|---|---|---|"
     assert "| gradient_descent | 28943 | yes |" in lines
     assert "| diverged_method | 100 | no |" in lines
-    # dict order is preserved in the output
+    # sort_by=None preserves dict insertion order in the output
     assert [l.split("|")[1].strip() for l in lines[4:]] == list(results)
+
+
+def test_benchmark_table_sorts_by_iterations():
+    results = {
+        "gradient_descent": (28943, True),
+        "gd_momentum_0.9": (3121, True),
+        "newton": (6, True),
+        "diverged_method": (100, False),
+    }
+    table = benchmark_table(results)  # sort_by defaults to "iterations"
+    lines = table.splitlines()
+    # rows ordered by iteration count ascending — fastest method first
+    assert [l.split("|")[1].strip() for l in lines[4:]] == [
+        "newton",
+        "diverged_method",
+        "gd_momentum_0.9",
+        "gradient_descent",
+    ]
+    # every row is still present exactly once (sorting reorders, not drops)
+    assert len(lines[4:]) == len(results)
+
+
+def test_benchmark_table_sort_ties_break_alphabetically():
+    results = {"zeta": (7, True), "alpha": (7, True), "mid": (3, False)}
+    table = benchmark_table(results)
+    rows = [l.split("|")[1].strip() for l in table.splitlines()[4:]]
+    assert rows == ["mid", "alpha", "zeta"]  # 3 first; the 7s are alphabetical
+
+
+def test_benchmark_table_rejects_unknown_sort():
+    import pytest
+
+    with pytest.raises(ValueError):
+        benchmark_table({"a": (1, True)}, sort_by="bogus")
 
 
 # --- loss history / overlay ---------------------------------------------------
