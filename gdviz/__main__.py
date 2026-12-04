@@ -65,6 +65,16 @@ def main(argv=None):
             "summaries); the markdown table and convergence plot are skipped"
         ),
     )
+    parser.add_argument(
+        "--sort",
+        choices=["iterations", "none"],
+        default="iterations",
+        help=(
+            "order for the markdown benchmark table: 'iterations' sorts rows "
+            "by iteration count ascending (fastest first, ties alphabetical — "
+            "the default); 'none' preserves method insertion order"
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.optimizers is None:
@@ -141,7 +151,7 @@ def main(argv=None):
 
     print(json.dumps(report, indent=2))
     print()
-    print(benchmark_table(bench_results))
+    print(benchmark_table(bench_results, sort_by=None if args.sort == "none" else "iterations"))
 
     # Convergence plot: trajectory on top, objective (log scale) below. The
     # loss panel is the real signal — x-trajectories look similar for methods

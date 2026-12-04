@@ -396,15 +396,27 @@ def benchmark(df, optim, x0, x_opt, tol=1e-6, steps=100000, **kw):
     return len(hist) - 1, converged_at_tol(x_final, x_opt)
 
 
-def benchmark_table(results: dict, header="Benchmark (tol=1e-6)") -> str:
+def benchmark_table(
+    results: dict, header="Benchmark (tol=1e-6)", sort_by: str | None = "iterations"
+) -> str:
     """Format benchmark rows as a markdown table.
 
-    ``results`` maps label -> (iters, converged). Order of the dict is
-    preserved. Non-converged runs show their iteration count with a ``no`` in
-    the last column so the table stays machine-parseable.
+    ``results`` maps label -> (iters, converged). With ``sort_by=None`` the
+    dict's insertion order is preserved; with ``sort_by="iterations"`` the
+    rows are ordered by iteration count ascending and ties are broken
+    alphabetically by label — i.e. fastest method first, which is how the
+    table reads as a leaderboard (the default). Non-converged runs show
+    their iteration count with a ``no`` in the last column so the table stays
+    machine-parseable regardless of order.
     """
+    if sort_by == "iterations":
+        items = sorted(results.items(), key=lambda kv: (kv[1][0], kv[0]))
+    elif sort_by is None:
+        items = list(results.items())
+    else:
+        raise ValueError(f"unknown sort_by: {sort_by!r}")
     lines = [header, "", "| method | iterations | converged |", "|---|---|---|"]
-    for label, (iters, ok) in results.items():
+    for label, (iters, ok) in items:
         lines.append(f"| {label} | {iters} | {'yes' if ok else 'no'} |")
     return "\n".join(lines)
 
