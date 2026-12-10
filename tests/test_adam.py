@@ -167,6 +167,34 @@ def test_adam_config_rejects_out_of_range_values():
         adam_config(eps=-1e-8)
 
 
+def test_adam_config_accepts_boundary_values():
+    """The edges of the valid range are legal: beta=0 (no memory at all —
+    every step uses only the current gradient) and eps=0 (no denominator
+    floor; fine as long as some coordinate has a nonzero second moment)."""
+    cfg = adam_config(beta1=0.0, beta2=0.0, eps=0.0)
+    assert cfg["beta1"] == 0.0 and cfg["eps"] == 0.0
+    # and the run still converges on the bowl with these degenerate settings
+    x_final, _ = adam_vec(f_bowl, grad_bowl, [-3.0, 4.0], steps=500, cfg=cfg)
+    assert np.allclose(x_final, [0.0, 0.0], atol=1e-2)
+
+
+def test_adam_config_partial_dict_is_not_validated():
+    """A hand-built partial dict (not from adam_config) skips validation —
+    the runner reads whatever keys it carries and defaults the rest."""
+    cfg = {"beta1": 0.5}  # no lr/beta2/eps keys at all
+    x_final, _ = adam_vec(f_bowl, grad_bowl, [-3.0, 4.0], steps=500, cfg=cfg)
+    assert np.allclose(x_final, [0.0, 0.0], atol=1e-2)
+
+
+def test_adam_cfg_ignores_unknown_keys():
+    """Extra keys in the dict are ignored, not an error — a config carrying
+    sweep metadata (name, notes) still runs."""
+    cfg = adam_config()
+    cfg["notes"] = "sweep run 3"
+    x_final, _ = adam_vec(f_bowl, grad_bowl, [-3.0, 4.0], steps=500, cfg=cfg)
+    assert np.allclose(x_final, [0.0, 0.0], atol=1e-2)
+
+
 def test_adam_vec_accepts_cfg_spread():
     """adam_vec(cfg=...) must reproduce the keyword run exactly — the config
     dict is a transport, not a second code path."""
