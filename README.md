@@ -115,7 +115,7 @@ the `sort_by` argument to `gdviz.optim.benchmark_table` (`"iterations"` or
 
 ## What's here
 - `gdviz/optim.py` — scalar `gradient_descent` (with optional momentum/velocity), `newton`, plus polynomial bowl helpers; vector `gradient_descent_vec` / `newton_vec`; an **Armijo backtracking line search** (`armijo_alpha`) and a line-search descent runner (`gradient_descent_linesearch`); **L-BFGS** from scratch (two-loop recursion + Armijo line search, `l_bfgs`); **damped Newton** with an Armijo step size (`newton_vec_damped`, steepest-descent fallback when the Hessian is indefinite at the current point); the 2D **Rosenbrock** benchmark (`rosenbrock`, `grad_rosenbrock`, `hess_rosenbrock`); and a `benchmark` runner + `benchmark_table` (optionally sorted by iteration count) for printing method-vs-iteration-count markdown tables, plus `convergence_report` (the JSON twin of that table — per-method rows + converged / fastest-converged summaries)
-- `gdviz/adam.py` — **Adam** (Kingma & Ba 2015): bias-corrected first/second moment estimates with per-coordinate adaptive steps (`adam_vec`, scalar wrapper `adam`). No line search — the adaptive step size is the point; it's the workhorse of deep learning and a useful contrast to both fixed-step descent and quasi-Newton methods
+- `gdviz/adam.py` — **Adam** (Kingma & Ba 2015): bias-corrected first/second moment estimates with per-coordinate adaptive steps (`adam_vec`, scalar wrapper `adam`). No line search — the adaptive step size is the point; it's the workhorse of deep learning and a useful contrast to both fixed-step descent and quasi-Newton methods. The hyperparameters also travel as one object: `adam_config(lr=..., beta1=..., beta2=..., eps=...)` builds a config dict (defaults in `ADAM_DEFAULTS`, validated up front), and `adam_vec(..., cfg=cfg)` / `adam(..., cfg=cfg)` accept it — explicit keywords still win over the dict, so a one-off sweep never mutates a shared config
 - `gdviz/rmsprop.py` — **RMSProp**: per-coordinate steps normalized by the root of an EMA of squared gradients, with *no* momentum term and no bias correction (`rmsprop_vec`, scalar wrapper `rmsprop`). The deliberate contrast to Adam: where Adam divides a bias-corrected momentum estimate by a bias-corrected RMS, RMSProp divides the raw gradient by an uncorrected RMS. On the stretched 100*x²+y² bowl that means the same global lr survives the scale mismatch without diverging (where fixed-step GD blows up), but without momentum to damp it the run settles into a flat limit cycle on the steep axis instead of converging — the tests pin that gap against `adam_vec` on identical budgets
 - `gdviz/plot.py` — optional convergence plotting (gracefully skipped without matplotlib)
 
@@ -133,6 +133,21 @@ makes plain gradient descent crawl (30k+ iterations to the default tolerance fro
 lands on `(1, 1)` in five. The vector runners stop early when a diverging
 trajectory produces a non-finite gradient, so a bad learning rate can't burn
 through all `steps`.
+
+Adam's hyperparameters also have a config-dict spelling for sweeps and shared
+configs:
+
+```python
+from gdviz.adam import adam_config, adam_vec
+
+cfg = adam_config(lr=0.05, beta2=0.99)   # partial overrides; rest default
+x_final, hist = adam_vec(f, df, x0, steps=1000, cfg=cfg)
+```
+
+`adam_config()` validates the decay rates (must be in [0, 1)) and eps up front,
+so a bad sweep fails at config time instead of mid-run. Explicit keywords still
+beat the dict (`adam_vec(f, df, x0, lr=0.3, cfg=cfg)` uses 0.3), which keeps a
+one-off experiment from mutating a shared config object.
 
 The Armijo line search is the other antidote to hand-tuned learning rates:
 instead of a fixed step it takes the largest trial step (shrunk geometrically)
