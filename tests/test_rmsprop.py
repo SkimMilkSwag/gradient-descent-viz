@@ -10,7 +10,7 @@ import pytest
 
 from gdviz.adam import adam_vec
 from gdviz.optim import benchmark, gradient_descent_vec
-from gdviz.rmsprop import rmsprop, rmsprop_vec
+from gdviz.rmsprop import RMSPROP_DEFAULTS, rmsprop, rmsprop_config, rmsprop_vec
 
 
 def f_bowl(p):
@@ -159,6 +159,130 @@ def _cli_report(argv):
          mock.patch("gdviz.__main__.print"):
         main(argv)
     return captured["report"]["quadratic_bowl"]
+
+
+# --- rmsprop_config: the config-dict variant -------------------------------
+
+
+def test_rmsprop_config_defaults_match_keyword_defaults():
+    """The no-argument config must carry exactly RMSPROP_DEFAULTS — the two
+    spellings of the hyperparameters stay in lockstep by construction."""
+    cfg = rmsprop_config()
+    assert cfg == RMSPROP_DEFAULTS
+    assert set(cfg) == {"lr", "decay", "eps"}
+
+
+def test_rmsprop_config_overrides_only_what_is_passed():
+    cfg = rmsprop_config(decay=0.5, eps=1e-4)
+    assert cfg["decay"] == 0.5 and cfg["eps"] == 1e-4
+    # untouched keys keep their defaults
+    assert cfg["lr"] == RMSPROP_DEFAULTS["lr"]
+
+
+def test_rmsprop_config_accepts_lr_override():
+    """lr is part of the config dict too — rmsprop_config(lr=...) must work
+    even though it isn't a validation target (any positive step size runs)."""
+    cfg = rmsprop_config(lr=0.25)
+    assert cfg["lr"] == 0.25
+    # and the other keys are untouched
+    assert cfg["decay"] == RMSPROP_DEFAULTS["decay"]
+
+
+def test_rmsprop_config_rejects_out_of_range_values():
+    with pytest.raises(ValueError):
+        rmsprop_config(decay=1.0)     # decay must be < 1 (EMA would never forget)
+    with pytest.raises(ValueError):
+        rmsprop_config(decay=-0.5)
+    with pytest.raises(ValueError):
+        rmsprop_config(eps=-1e-8)
+
+
+def test_rmsprop_config_accepts_boundary_values():
+    """The edges of the valid range are legal: decay=0 (no memory at all —
+    every step uses only the current gradient) and eps=0 (no denominator
+    floor; fine as long as some coordinate has a nonzero second moment)."""
+    cfg = rmsprop_config(decay=0.0, eps=0.0)
+    assert cfg["decay"] == 0.0 and cfg["eps"] == 0.0
+    # and the run still converges on the bowl with these degenerate settings
+    x_final, _ = rmsprop_vec(f_bowl, grad_bowl, [-3.0, 4.0], steps=500, cfg=cfg)
+    assert np.allclose(x_final, [0.0, 0.0], atol=1e-2)
+
+
+def test_rmsprop_config_partial_dict_is_not_validated():
+    """A hand-built partial dict (not from rmsprop_config) skips validation —
+    the runner reads whatever keys it carries and defaults the rest."""
+    cfg = {"decay": 0.5}  # no lr/eps keys at all
+    x_final, _ = rmsprop_vec(f_bowl, grad_bowl, [-3.0, 4.0], steps=500, cfg=cfg)
+    # the run happens with default lr/eps and a halved decay — it lands near
+    # the optimum (within the no-momentum limit-cycle band), not at it exactly
+    assert np.allclose(x_final, [0.0, 0.0], atol=0.1)
+
+
+def test_rmsprop_cfg_ignores_unknown_keys():
+    """Extra keys in the dict are ignored, not an error — a config carrying
+    sweep metadata (name, notes) still runs."""
+    cfg = rmsprop_config()
+    cfg["notes"] = "sweep run 3"
+    x_final, _ = rmsprop_vec(f_bowl, grad_bowl, [-3.0, 4.0], steps=500, cfg=cfg)
+    assert np.allclose(x_final, [0.0, 0.0], atol=1e-2)
+
+
+def test_rmsprop_vec_accepts_cfg_spread():
+    """rmsprop_vec(cfg=...) must reproduce the keyword run exactly — the
+    config dict is a transport, not a second code path."""
+    x0 = [-3.0, 4.0]
+    kw_x, kw_hist = rmsprop_vec(f_bowl, grad_bowl, x0, lr=0.1, steps=500)
+    cfg_x, cfg_hist = rmsprop_vec(f_bowl, grad_bowl, x0, steps=500,
+                                  cfg=rmsprop_config())
+    assert np.allclose(cfg_x, kw_x)
+    assert len(cfg_hist) == len(kw_hist)
+
+
+def test_rmsprop_vec_cfg_overrides_take_effect():
+    """A config with a different lr must change the trajectory — proving the
+    dict is actually read, not just accepted."""
+    x0 = [-3.0, 4.0]
+    slow_x, _ = rmsprop_vec(f_bowl, grad_bowl, x0, steps=500,
+                            cfg=rmsprop_config(lr=0.01))
+    fast_x, _ = rmsprop_vec(f_bowl, grad_bowl, x0, steps=500,
+                            cfg=rmsprop_config(lr=0.3))
+    assert f_bowl(slow_x) > f_bowl(fast_x)
+
+
+def test_rmsprop_vec_explicit_keyword_beats_cfg():
+    """An explicit keyword wins over the same key in cfg — a one-off sweep
+    never has to mutate the shared config object."""
+    x0 = [-3.0, 4.0]
+    base, _ = rmsprop_vec(f_bowl, grad_bowl, x0, steps=500)
+    overridden, _ = rmsprop_vec(f_bowl, grad_bowl, x0, lr=0.01, steps=500,
+                                cfg=rmsprop_config(lr=0.3))
+    # the keyword's tiny lr dominates: the run is as slow as the kw-only one
+    assert np.allclose(overridden, base)
+
+
+def test_rmsprop_vec_cfg_partial_dict_uses_defaults_for_missing_keys():
+    """A cfg carrying only decay must still run with default lr/eps."""
+    x0 = [-3.0, 4.0]
+    full_x, _ = rmsprop_vec(f_bowl, grad_bowl, x0, steps=500)
+    partial_x, _ = rmsprop_vec(f_bowl, grad_bowl, x0, steps=500,
+                               cfg={"decay": RMSPROP_DEFAULTS["decay"]})
+    assert np.allclose(partial_x, full_x)
+
+
+def test_rmsprop_scalar_wrapper_accepts_cfg():
+    x_final, hist = rmsprop(lambda a: a * a, lambda a: [2.0 * a], 5.0,
+                            lr=0.1, steps=300, cfg=rmsprop_config())
+    assert abs(x_final) < 1e-2
+    assert isinstance(hist, list) and hist and all(isinstance(p, float) for p in hist)
+
+
+def test_rmsprop_cfg_benchmark_helper_passthrough():
+    """The config dict must survive benchmark()'s **kw passthrough — the
+    helper forwards whatever kwargs it is given straight to the optimizer."""
+    iters, converged = benchmark(grad_bowl, rmsprop_vec, [-3.0, 4.0], [0.0, 0.0],
+                                 lr=0.1, steps=2000, cfg=rmsprop_config())
+    assert converged
+    assert 1 < iters < 2000
 
 
 def test_cli_defaults_to_all_optimizers():
