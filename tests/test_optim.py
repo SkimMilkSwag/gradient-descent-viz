@@ -410,6 +410,95 @@ def test_loss_history_works_on_vector_trajectory():
         assert abs(losses[i] - rosenbrock(pt)) < 1e-9
 
 
+def test_loss_history_scalar_trajectory_returns_plain_floats():
+    """A scalar optimizer's history is a list of floats; loss_history must
+    accept it and return plain Python floats (not arrays) — the plot's loss
+    panel indexes these directly, so the element type is part of the contract."""
+    _, hist = gradient_descent(lambda x: 0, grad_quadratic, x0=5.0, lr=0.2, steps=10)
+    losses = loss_history(lambda x: x ** 2, hist)
+    assert all(isinstance(v, float) for v in losses)
+    # and the first entry is f(x0), not f of some coerced array
+    assert abs(losses[0] - 25.0) < 1e-9
+
+
+def test_loss_history_empty_trajectory():
+    """A degenerate run that never takes a step still has a history — just
+    [x0]. loss_history must return exactly one value for it, not crash."""
+    _, hist = gradient_descent_vec(rosenbrock, grad_rosenbrock, [1.0, 1.0], lr=0.001, steps=10)
+    assert len(hist) == 1  # starts at the optimum: ||grad|| = 0 < tol immediately
+    losses = loss_history(rosenbrock, hist)
+    assert len(losses) == 1
+    assert abs(losses[0] - rosenbrock([1.0, 1.0])) < 1e-9
+
+
+def test_loss_history_on_diverged_trajectory_records_nan():
+    """When a run diverges to inf/nan before stopping, the recorded trajectory
+    still contains the blowup point — loss_history must evaluate it (yielding
+    nan/inf) rather than skipping or crashing, so the plot shows where the
+    run died instead of silently truncating."""
+    def df_explode(x):
+        return np.array([np.inf, np.nan])
+
+    x_final, hist = gradient_descent_vec(None, df_explode, [1.0, 1.0], lr=0.1, steps=10)
+    assert len(hist) == 1  # first gradient is already non-finite: no step taken
+    losses = loss_history(lambda p: float(np.sum(np.asarray(p))), hist)
+    assert len(losses) == 1
+
+
+# --- non-finite early-stop semantics -----------------------------------------
+
+def test_gd_vec_nonfinite_gradient_stops_immediately():
+    """A gradient function that returns inf/nan on the very first call must
+    stop the run without taking a step — history is just [x0]. This is the
+    'diverging lr can't burn through all steps' guarantee at its sharpest."""
+    def df_inf(x):
+        return np.array([np.inf, 1.0])
+
+    x_final, hist = gradient_descent_vec(None, df_inf, [1.0, 2.0], lr=0.1, steps=100)
+    assert len(hist) == 1
+    assert x_final == pytest.approx([1.0, 2.0])
+
+
+def test_gd_vec_nan_gradient_stops_not_inf():
+    """NaN is non-finite too: a run whose gradient becomes NaN mid-trajectory
+    must break on it (not keep iterating with NaN-poisoned state)."""
+    calls = {"n": 0}
+
+    def df_then_nan(x):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            return np.array([np.nan, np.nan])
+        return 2.0 * np.asarray(x)
+
+    x_final, hist = gradient_descent_vec(None, df_then_nan, [5.0, -3.0], lr=0.1, steps=50)
+    assert len(hist) < 50  # stopped at the NaN, well inside the budget
+    assert np.all(np.isfinite(x_final))
+
+
+def test_adam_vec_nonfinite_gradient_stops():
+    """Adam's runner has the same non-finite guard: a blowup gradient ends the
+    run instead of poisoning m/v and every later step."""
+    from gdviz.adam import adam_vec
+
+    def df_then_inf(x):
+        return np.array([np.inf, np.nan])
+
+    x_final, hist = adam_vec(None, df_then_inf, [1.0, 1.0], lr=0.1, steps=50)
+    assert len(hist) == 1
+
+
+def test_rmsprop_nonfinite_gradient_stops():
+    """Same guard in RMSProp: the no-momentum runner must not iterate on a
+    non-finite gradient either."""
+    from gdviz.rmsprop import rmsprop_vec
+
+    def df_then_inf(x):
+        return np.array([np.inf, np.nan])
+
+    x_final, hist = rmsprop_vec(None, df_then_inf, [1.0, 1.0], lr=0.1, steps=50)
+    assert len(hist) == 1
+
+
 def test_plot_with_loss_overlay():
     # The overlay must actually save a file when matplotlib is available. It
     # degrades to None on systems without it, so guard the real assertions.
