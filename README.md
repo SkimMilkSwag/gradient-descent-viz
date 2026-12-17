@@ -145,7 +145,11 @@ the objective decreases and restarting from steepest descent when conjugacy goes
 stale; pass `f=None` for gradient-only callers that want the raw
 exact-minimization step. A scalar convenience wrapper, `cg_scalar`, delegates
 to `cg` on 1-D problems with the same float-history contract as the other
-scalar optimizers (`adam`, `rmsprop`).
+scalar optimizers (`adam`, `rmsprop`). `cg_momentum` blends a heavy-ball
+velocity term (`v = momentum*v - lr*g`) into each conjugate step: it keeps
+converging on Rosenbrock but takes a longer, velocity-shaped path (~1.7k steps
+vs cg's 63 from `[-1.2, 1.0]`) — the honest trade of stability for speed that
+the momentum-GD row already demonstrates one method over.
 
 Adam's hyperparameters also have a config-dict spelling for sweeps and shared
 configs:
