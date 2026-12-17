@@ -143,7 +143,9 @@ n-dimensional quadratic is solved in at most n steps with no line search at all.
 On non-quadratic bowls it guards against overshoot by backtracking alpha until
 the objective decreases and restarting from steepest descent when conjugacy goes
 stale; pass `f=None` for gradient-only callers that want the raw
-exact-minimization step.
+exact-minimization step. A scalar convenience wrapper, `cg_scalar`, delegates
+to `cg` on 1-D problems with the same float-history contract as the other
+scalar optimizers (`adam`, `rmsprop`).
 
 Adam's hyperparameters also have a config-dict spelling for sweeps and shared
 configs:
