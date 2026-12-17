@@ -678,6 +678,70 @@ def l_bfgs(f, df, x0, steps=100, tol=1e-6, m=10):
     return x, history
 
 
+def l_bfgs_restart(f, df, x0, steps=100, tol=1e-6, m=10):
+    """L-BFGS with an explicit memory-restart policy.
+
+    Same signature and contract as :func:`l_bfgs`, plus one difference: when a
+    curvature pair ``(s, y)`` has ``y . s <= 0`` (the line search stepped into
+    negative curvature — the quasi-Newton approximation is no longer locally
+    valid), the memory is **cleared** instead of merely skipping that pair.
+    The next iteration rebuilds the direction from steepest descent and starts
+    accumulating fresh pairs, which is the standard restart rule for L-BFGS on
+    non-convex objectives (Rosenbrock especially: stale pairs from the curved
+    valley poison later directions).
+
+    Returns ``(x_final, history, restarts)`` — the extra ``restarts`` count is
+    how many times the memory was cleared during the run. That count is the
+    testable signal: on a quadratic (everywhere convex) it stays 0; on
+    Rosenbrock from `[-1.2, 1.0]` it fires at least once because the first
+    Armijo steps routinely land in negative curvature.
+    """
+    x = np.asarray(x0, dtype=float).copy()
+    g = np.asarray(df(x), dtype=float)
+    history = [x.copy()]
+
+    pairs: list[tuple[np.ndarray, np.ndarray, float]] = []  # (s, y, rho)
+    restarts = 0
+
+    for _ in range(steps):
+        if not np.all(np.isfinite(g)) or np.linalg.norm(g) < tol:
+            break
+
+        d = _l_bfgs_two_loop(pairs, g)
+        slope = float(np.dot(g, d))
+        # the two-loop direction should be descending; if the implicit
+        # approximation went stale, fall back to steepest descent AND clear
+        # the memory — the restart policy's whole point
+        if slope >= 0 or not np.all(np.isfinite(d)):
+            d = -g
+            pairs.clear()
+            restarts += 1
+
+        a = armijo_alpha(f, x, d, g, alpha=0.5)
+        x_new = x + a * d
+        g_new = np.asarray(df(x_new), dtype=float)
+        if not np.all(np.isfinite(g_new)):
+            break  # the step overshot into blowup; stop rather than record garbage
+
+        s = x_new - x
+        y = g_new - g
+        sy = float(np.dot(y, s))
+        if sy > 1e-12:
+            pairs.append((s, y, 1.0 / sy))
+            if len(pairs) > m:
+                pairs.pop(0)
+        else:
+            # negative curvature pair: clear the memory so stale pairs can't
+            # poison later directions (the restart fires here, not just on
+            # non-descending two-loop output)
+            pairs.clear()
+            restarts += 1
+
+        x, g = x_new, g_new
+        history.append(x.copy())
+    return x, history, restarts
+
+
 def adam(f, df, x0, lr=0.1, steps=50, tol=1e-8,
          beta1=0.9, beta2=0.999, eps=1e-8):
     """Adam (Kingma & Ba 2014) implemented from scratch for the scalar bowl.

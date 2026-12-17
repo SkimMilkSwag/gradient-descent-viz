@@ -1254,3 +1254,66 @@ def test_momentum_sweep_feeds_benchmark_table():
     table = benchmark_table(res, header="Sweep")
     assert "| heavyball_m0.0 |" in table
     assert "| nesterov_m0.9 |" in table
+
+
+# --- l_bfgs_restart: memory-restart policy --------------------------------------
+
+
+def test_l_bfgs_restart_quadratic_never_restarts():
+    """On an everywhere-convex quadratic the restart count stays 0."""
+    from gdviz.optim import grad_quadratic, l_bfgs_restart
+
+    def quad(x):
+        return float(x @ x)
+
+    x, hist, restarts = l_bfgs_restart(quad, grad_quadratic, [3.0, -2.0], steps=50)
+    assert restarts == 0
+    assert np.allclose(x, [0.0, 0.0], atol=1e-6)
+
+
+def test_l_bfgs_restart_parity_with_plain_lbfgs_on_quadratic():
+    """Same convergence as plain l_bfgs when no restart is needed."""
+    from gdviz.optim import grad_quadratic, l_bfgs, l_bfgs_restart
+
+    def quad(x):
+        return float(x @ x)
+
+    x1, h1 = l_bfgs(quad, grad_quadratic, [3.0, -2.0], steps=50)
+    x2, h2, _ = l_bfgs_restart(quad, grad_quadratic, [3.0, -2.0], steps=50)
+    assert np.allclose(x1, x2)
+    assert len(h1) == len(h2)
+
+
+def test_l_bfgs_restart_fires_on_rosenbrock():
+    """Rosenbrock's curved valley produces negative-curvature pairs: the
+    restart count is > 0 and the run still converges."""
+    from gdviz.optim import grad_rosenbrock, l_bfgs_restart, rosenbrock
+
+    x, hist, restarts = l_bfgs_restart(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=200)
+    assert restarts >= 1
+    assert np.allclose(x, [1.0, 1.0], atol=1e-4)
+
+
+def test_l_bfgs_restart_returns_three_tuple():
+    """The contract: (x_final, history, restarts)."""
+    from gdviz.optim import grad_quadratic, l_bfgs_restart
+
+    def quad(x):
+        return float(x @ x)
+
+    result = l_bfgs_restart(quad, grad_quadratic, [1.0, 1.0], steps=5)
+    assert len(result) == 3
+    x, hist, restarts = result
+    assert isinstance(restarts, int)
+    assert np.allclose(hist[0], [1.0, 1.0])
+
+
+def test_l_bfgs_restart_respects_steps_budget():
+    """A tiny steps budget caps the history length."""
+    from gdviz.optim import grad_quadratic, l_bfgs_restart
+
+    def quad(x):
+        return float(x @ x)
+
+    x, hist, restarts = l_bfgs_restart(quad, grad_quadratic, [1.0, 1.0], steps=3, tol=1e-30)
+    assert len(hist) <= 4
