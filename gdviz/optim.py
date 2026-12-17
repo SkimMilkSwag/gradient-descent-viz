@@ -811,6 +811,19 @@ def nesterov_sweep(f, df, x0, lr=0.1, steps=200, tol=1e-8, momenta=(0.0, 0.3, 0.
     return results
 
 
+def momentum_sweep(f, df, x0, lr=0.1, steps=200, tol=1e-8,
+                   momenta=(0.0, 0.3, 0.5, 0.7, 0.9)):
+    """Sweep momentum placement: heavy-ball vs Nesterov look-ahead.
+
+    The public name for :func:`nesterov_sweep` — same contract (returns
+    ``{label: (iters, converged)}`` rows with ``heavyball_m<m>`` /
+    ``nesterov_m<m>`` labels, feeds straight into :func:`benchmark_table`).
+    Kept as a separate entry point because "momentum placement" is the
+    concept being compared; the Nesterov name describes only one side of it.
+    """
+    return nesterov_sweep(f, df, x0, lr=lr, steps=steps, tol=tol, momenta=momenta)
+
+
 def benchmark(df, optim, x0, x_opt, tol=1e-6, steps=100000, **kw):
     """Run ``optim`` from ``x0`` and report the convergence benchmark.
 

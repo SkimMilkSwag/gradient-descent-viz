@@ -1176,3 +1176,81 @@ def test_nesterov_sweep_steps_budget_respected():
     res = nesterov_sweep(f, df, [3.0, -2.0], lr=0.01, steps=5, tol=1e-30)
     for label, (iters, ok) in res.items():
         assert iters <= 5
+
+
+# --- momentum_sweep: the public name for the placement comparison ---------------
+
+
+def test_momentum_sweep_matches_nesterov_sweep():
+    """momentum_sweep is the public entry point; identical rows either way."""
+    from gdviz.optim import momentum_sweep, nesterov_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    a = momentum_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6)
+    b = nesterov_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6)
+    assert a == b
+
+
+def test_momentum_sweep_label_set():
+    """Every momentum in the grid gets heavyball AND nesterov rows."""
+    from gdviz.optim import momentum_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = momentum_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6)
+    assert set(res.keys()) == {
+        "heavyball_m0.0", "heavyball_m0.3", "heavyball_m0.5",
+        "heavyball_m0.7", "heavyball_m0.9",
+        "nesterov_m0.0", "nesterov_m0.3", "nesterov_m0.5",
+        "nesterov_m0.7", "nesterov_m0.9",
+    }
+
+
+def test_momentum_sweep_custom_grid():
+    """The momenta parameter accepts a custom grid."""
+    from gdviz.optim import momentum_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = momentum_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6,
+                         momenta=(0.1, 0.8))
+    assert set(res.keys()) == {"heavyball_m0.1", "heavyball_m0.8",
+                               "nesterov_m0.1", "nesterov_m0.8"}
+
+
+def test_momentum_sweep_requires_f():
+    """f=None raises: the sweep needs function values to judge convergence."""
+    from gdviz.optim import momentum_sweep
+
+    def df(x): return np.array([2.0 * x[0], 2.0 * x[1]])
+    with pytest.raises(ValueError, match="needs f"):
+        momentum_sweep(None, df, [1.0, 1.0])
+
+
+def test_momentum_sweep_steps_budget():
+    """A tiny steps budget caps every row's iteration count."""
+    from gdviz.optim import momentum_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = momentum_sweep(f, df, [3.0, -2.0], lr=0.01, steps=5, tol=1e-30)
+    for label, (iters, ok) in res.items():
+        assert iters <= 5
+
+
+def test_momentum_sweep_feeds_benchmark_table():
+    """The result dict is benchmark_table-compatible."""
+    from gdviz.optim import momentum_sweep, benchmark_table
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = momentum_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6)
+    table = benchmark_table(res, header="Sweep")
+    assert "| heavyball_m0.0 |" in table
+    assert "| nesterov_m0.9 |" in table
