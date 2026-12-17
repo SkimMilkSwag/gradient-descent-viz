@@ -19,6 +19,7 @@ from gdviz.optim import (
     gradient_descent_vec,
     newton_vec,
     newton_vec_damped,
+    nesterov,
     rosenbrock,
     grad_rosenbrock,
     hess_rosenbrock,
@@ -1030,3 +1031,53 @@ def test_cg_polyak_nonfinite_gradient_stops():
 
     x, hist = cg_polyak(f, df, [1.0, 1.0], steps=50)
     assert len(hist) < 50
+
+
+# --- nesterov: look-ahead accelerated gradient descent --------------------------
+
+
+def test_nesterov_converges_on_quadratic_bowl():
+    """Nesterov on x^2 from 5.0 reaches the minimum (look-ahead damps oscillation)."""
+    from gdviz.optim import nesterov
+
+    x, hist = nesterov(lambda v: v * v, grad_quadratic, 5.0, lr=0.1, steps=400)
+    assert abs(x) < 1e-6
+    assert len(hist) >= 2
+
+
+def test_nesterov_momentum_zero_is_plain_gd():
+    """momentum=0 degenerates to plain gradient descent (same trajectory)."""
+    from gdviz.optim import gradient_descent, nesterov
+
+    x_n, hist_n = nesterov(lambda v: 0, grad_quadratic, 5.0, lr=0.2, momentum=0.0, steps=40)
+    x_g, hist_g = gradient_descent(lambda v: 0, grad_quadratic, 5.0, lr=0.2, momentum=0.0, steps=40)
+    assert abs(x_n - x_g) < 1e-9
+    assert len(hist_n) == len(hist_g)
+
+
+def test_nesterov_history_starts_at_x0():
+    """The history contract: first entry is x0, then one float per step."""
+    from gdviz.optim import nesterov
+
+    x, hist = nesterov(lambda v: v * v, grad_quadratic, 5.0, lr=0.1, steps=40)
+    assert isinstance(hist[0], float) and hist[0] == 5.0
+    assert all(isinstance(p, float) for p in hist)
+
+
+def test_nesterov_respects_steps_budget():
+    """With an unreachable tolerance the run must stop at exactly `steps`."""
+    from gdviz.optim import nesterov
+
+    x, hist = nesterov(lambda v: v * v, grad_quadratic, 5.0, lr=0.1, steps=5, tol=1e-30)
+    assert len(hist) == 6  # start + min(steps, actual) entries
+
+
+def test_nesterov_lookahead_differs_from_heavy_ball():
+    """The look-ahead gradient makes the trajectory differ from heavy-ball's."""
+    from gdviz.optim import gradient_descent, nesterov
+
+    x_n, hist_n = nesterov(lambda v: 0, grad_quadratic, 5.0, lr=0.2, momentum=0.9, steps=40)
+    x_h, hist_h = gradient_descent(lambda v: 0, grad_quadratic, 5.0, lr=0.2, momentum=0.9, steps=40)
+    # heavy-ball lands exactly on 0 in 2 steps here; Nesterov's look-ahead
+    # takes a different (longer but smoother) path — pin that they differ
+    assert abs(x_n - x_h) > 1e-6 or len(hist_n) != len(hist_h)

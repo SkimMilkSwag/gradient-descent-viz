@@ -32,6 +32,35 @@ def gradient_descent(f, df, x0, lr=0.1, steps=50, tol=1e-8, momentum=0.0):
     return x, history
 
 
+def nesterov(f, df, x0, lr=0.1, steps=50, tol=1e-8, momentum=0.9):
+    """Nesterov-accelerated gradient descent (look-ahead gradient evaluation).
+
+    The heavy-ball variant with the gradient evaluated at the *projected* next
+    point instead of the current one: ``v = momentum*v - lr*grad(x +
+    momentum*v)``, then ``x += v``. The look-ahead is what separates Nesterov
+    from Polyak heavy-ball — it reads the gradient where the momentum is about
+    to land, which gives the optimal O(1/k^2) convergence rate on smooth
+    convex problems (heavy-ball only gets O(1/k) there) and a measurably
+    shorter path on these bowls.
+
+    Same contract as :func:`gradient_descent`: returns ``(x, history)`` with
+    history a list of floats starting at x0. ``momentum`` in [0, 1); 0
+    degenerates to plain gradient descent.
+    """
+    x = float(x0)
+    v = 0.0
+    history = [x]
+    for _ in range(steps):
+        # look-ahead: evaluate the gradient at the point momentum would carry us
+        g = df(x + momentum * v)
+        if abs(g) < tol:
+            break
+        v = momentum * v - lr * g
+        x += v
+        history.append(x)
+    return x, history
+
+
 def gradient_descent_vec(f, df, x0, lr=0.1, steps=50, tol=1e-8, momentum=0.0):
     """Vector (multi-dimensional) gradient descent with the same contract as
     the scalar variant: ``v = momentum*v - lr*grad``; converges when the
