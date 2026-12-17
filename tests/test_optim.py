@@ -828,3 +828,49 @@ def test_bfgs_curvature_pair_skip_keeps_run_alive():
     still converges on Rosenbrock, whose early steps hit indefinite regions."""
     x, hist = bfgs(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=300)
     assert converged_at_tol(x, [1.0, 1.0])
+
+
+# --- cg_scalar: scalar convenience wrapper around cg ----------------------------
+
+
+def test_cg_scalar_converges_on_quadratic_bowl():
+    """cg_scalar on x^2 from 5.0 lands at the minimum in one exact step."""
+    from gdviz.optim import cg_scalar
+
+    x, hist = cg_scalar(lambda v: v * v, grad_quadratic, 5.0, steps=40)
+    assert abs(x) < 1e-6
+    assert len(hist) == 2  # start + one accepted step
+
+
+def test_cg_scalar_history_is_floats_starting_at_x0():
+    """The scalar contract: history is a list of floats, first entry is x0."""
+    from gdviz.optim import cg_scalar
+
+    x, hist = cg_scalar(lambda v: v * v, grad_quadratic, 5.0, steps=40)
+    assert isinstance(hist[0], float) and hist[0] == 5.0
+    assert all(isinstance(p, float) for p in hist)
+
+
+def test_cg_scalar_nonfinite_gradient_stops():
+    """A gradient that blows up to inf must stop the run without crashing."""
+    from gdviz.optim import cg_scalar
+
+    calls = {"n": 0}
+
+    def df(v):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            return [float("inf")]
+        return [2.0 * v]
+
+    x, hist = cg_scalar(lambda v: v * v, df, 5.0, steps=50)
+    assert len(hist) < 50
+
+
+def test_cg_scalar_dummy_objective_stalls_safely():
+    """A constant objective (f never decreases) must not loop forever: the
+    backtrack exhausts and the run stops instead of burning the budget."""
+    from gdviz.optim import cg_scalar
+
+    x, hist = cg_scalar(lambda v: 0.0, grad_quadratic, 5.0, steps=40)
+    assert len(hist) <= 2  # at most one accepted step before the guard trips

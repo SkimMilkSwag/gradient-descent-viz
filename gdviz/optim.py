@@ -291,6 +291,20 @@ def cg(f, df, x0, steps=100, tol=1e-8):
     return x, history
 
 
+def cg_scalar(f, df, x0, steps=100, tol=1e-8):
+    """Scalar convenience wrapper around :func:`cg` (x is a float).
+
+    Same contract as the other scalar optimizers in this module: returns
+    ``(x_final, history)`` with history a list of floats. CG on a 1-D problem
+    is just Newton's method with a finite-difference curvature estimate — the
+    wrapper exists so the scalar-bowl demo section can run it alongside
+    ``gradient_descent``/``adam``/``rmsprop`` without reshaping arrays at the
+    call site.
+    """
+    x_final, hist = cg(f, df, [x0], steps=steps, tol=tol)
+    return float(x_final[0]), [float(p[0]) for p in hist]
+
+
 def _cg_hess_direction(d, x, df):
     """Estimate ``H @ d`` from a finite gradient difference along ``d``.
 
