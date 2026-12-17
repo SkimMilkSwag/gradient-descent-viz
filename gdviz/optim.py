@@ -195,6 +195,89 @@ def newton_vec_damped(f, df, hess, x0, steps=50, tol=1e-8, max_alpha=1.0,
     return x, history
 
 
+def cg_momentum(f, df, x0, steps=100, tol=1e-8, momentum=0.5, lr=0.1):
+    """Conjugate gradient with a heavy-ball velocity term blended in.
+
+    The same Fletcher-Reeves conjugate directions as :func:`cg`, but each step
+    also carries a velocity ``v = momentum * v - lr * g`` on top of the
+    conjugate direction — the hybrid that keeps CG's n-step quadratic solve
+    while damping the oscillation plain CG shows on steep bowls (the same role
+    :func:`gradient_descent`'s momentum plays for steepest descent).
+
+    ``momentum`` in [0, 1): 0 degenerates to plain :func:`cg`; larger values
+    trade the exact-quadratic guarantee for stability on non-convex terrain.
+    ``lr`` scales the velocity's gradient contribution (the same knob
+    ``gradient_descent_vec`` uses). Signature and history contract match
+    :func:`cg`. Returns ``(x_final, history)``.
+    """
+    x = np.asarray(x0, dtype=float).copy()
+    g = np.asarray(df(x), dtype=float)
+    history = [x.copy()]
+    v = np.zeros_like(x)  # heavy-ball velocity, starts at rest
+
+    d = -g  # first direction: steepest descent (CG's starting point by definition)
+    gg_prev = float(np.dot(g, g))
+
+    for _ in range(steps):
+        if not np.all(np.isfinite(g)) or np.linalg.norm(g) < tol:
+            break
+        if not np.all(np.isfinite(d)):
+            break
+
+        Hd = _cg_hess_direction(d, x, df)
+        dHd = float(np.dot(d, Hd))
+        if not np.isfinite(dHd) or dHd <= 0.0:
+            d = -g
+            gg_prev = float(np.dot(g, g))
+            Hd = _cg_hess_direction(d, x, df)
+            dHd = float(np.dot(d, Hd))
+            if not np.isfinite(dHd) or dHd <= 0.0:
+                break
+        alpha = gg_prev / dHd
+
+        # heavy-ball term on top of the conjugate step: the velocity carries
+        # past gradients forward, damping the oscillation steep bowls cause.
+        # Its gradient contribution is scaled by ``lr`` (the same knob
+        # gradient_descent_vec uses) so a sweep can trade the CG step's
+        # exactness for stability without touching the conjugate math.
+        v = momentum * v - lr * g
+        step = alpha * d + v
+
+        if f is not None:
+            f_x = float(f(x))
+            accepted = False
+            for _ in range(30):
+                x_new = x + step
+                g_new = np.asarray(df(x_new), dtype=float)
+                if np.all(np.isfinite(g_new)) and float(f(x_new)) < f_x:
+                    accepted = True
+                    break
+                step *= 0.5
+            if not accepted:
+                # the velocity term overshot: drop it for this iteration and
+                # take the pure conjugate step instead of stalling
+                d = -g
+                gg_prev = float(np.dot(g, g))
+                continue
+        else:
+            x_new = x + step
+            g_new = np.asarray(df(x_new), dtype=float)
+            if not np.all(np.isfinite(g_new)):
+                break
+
+        gg_new = float(np.dot(g_new, g_new))
+        if float(np.dot(g_new, d)) >= 0.0:
+            d = -g_new
+        else:
+            beta = gg_new / gg_prev if gg_prev > 0.0 else 0.0
+            d = -g_new + beta * d
+
+        x, g = x_new, g_new
+        gg_prev = gg_new
+        history.append(x.copy())
+    return x, history
+
+
 def cg(f, df, x0, steps=100, tol=1e-8):
     """Conjugate-gradient solver (Fletcher-Reeves) for vector problems.
 

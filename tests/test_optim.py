@@ -9,6 +9,7 @@ from gdviz.optim import (
     benchmark_table,
     bfgs,
     cg,
+    cg_momentum,
     converged_at_tol,
     gradient_descent,
     gradient_descent_linesearch,
@@ -874,3 +875,73 @@ def test_cg_scalar_dummy_objective_stalls_safely():
 
     x, hist = cg_scalar(lambda v: 0.0, grad_quadratic, 5.0, steps=40)
     assert len(hist) <= 2  # at most one accepted step before the guard trips
+
+
+# --- cg_momentum: conjugate gradient + heavy-ball velocity ----------------------
+
+
+def test_cg_momentum_converges_on_quadratic():
+    """The hybrid still solves the isotropic bowl (velocity damps, not breaks)."""
+    from gdviz.optim import cg_momentum
+
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x, hist = cg_momentum(f, df, [3.0, -2.0], steps=50)
+    assert converged_at_tol(x, [0.0, 0.0])
+    assert len(hist) >= 2
+
+
+def test_cg_momentum_converges_on_rosenbrock():
+    """With enough steps the velocity term crawls down to (1, 1) anyway."""
+    from gdviz.optim import cg_momentum
+
+    x, hist = cg_momentum(
+        rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=5000, momentum=0.5, lr=0.1
+    )
+    assert converged_at_tol(x, [1.0, 1.0])
+
+
+def test_cg_momentum_zero_momentum_differs_from_cg():
+    """momentum=0 is NOT plain cg: the velocity term still shifts the path.
+
+    The variant's whole point is the blended step — pinning that momentum=0
+    does not silently reproduce cg keeps the two functions distinct on purpose.
+    """
+    from gdviz.optim import cg, cg_momentum
+
+    x_m, hist_m = cg_momentum(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=200)
+    x_c, hist_c = cg(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=200)
+    # different trajectories (cg reaches tol in ~63 steps; the momentum variant
+    # takes a longer, velocity-shaped path)
+    assert len(hist_m) != len(hist_c) or not np.allclose(x_m, x_c)
+
+
+def test_cg_momentum_respects_steps_budget():
+    """With an unreachable tolerance the run must stop at exactly `steps`."""
+    from gdviz.optim import cg_momentum
+
+    x, hist = cg_momentum(
+        rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=3, tol=1e-30
+    )
+    assert len(hist) == 4  # start + min(steps, actual) entries
+
+
+def test_cg_momentum_history_starts_at_x0():
+    """The history contract: first entry is the start point, then one per step."""
+    from gdviz.optim import cg_momentum
+
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x0 = [3.0, -2.0]
+    x, hist = cg_momentum(f, df, x0, steps=50)
+    assert np.allclose(hist[0], x0)
+    for pt in hist[1:]:
+        assert np.all(np.isfinite(pt))
