@@ -25,7 +25,10 @@ def test_sigmoid_bounds_and_stability():
     z = np.array([1000.0, -1000.0, 0.0, 50.0, -50.0])
     s = sigmoid(z)
     assert np.all(np.isfinite(s))
-    assert np.all((s > 0.0) & (s <= 1.0))
+    # sigmoid(-1000) underflows to exactly 0.0 in float64 (exp(-1000) ~ 5e-435,
+    # below the subnormal floor) — so BOTH bounds are inclusive at the extremes;
+    # that IS the stability contract: finite output, no NaN, correct ordering.
+    assert np.all((s >= 0.0) & (s <= 1.0))
     assert abs(s[2] - 0.5) < 1e-12  # sigmoid(0) == 0.5
     assert s[0] > s[4]  # ordering preserved at the extremes
 
