@@ -149,7 +149,11 @@ scalar optimizers (`adam`, `rmsprop`). `cg_momentum` blends a heavy-ball
 velocity term (`v = momentum*v - lr*g`) into each conjugate step: it keeps
 converging on Rosenbrock but takes a longer, velocity-shaped path (~1.7k steps
 vs cg's 63 from `[-1.2, 1.0]`) — the honest trade of stability for speed that
-the momentum-GD row already demonstrates one method over.
+the momentum-GD row already demonstrates one method over. `cg_polyak` swaps
+the closed-form alpha for an exact line minimization (bracket + golden-section
+search along the conjugate direction): same n-step quadratic solve, but it
+never overshoots on non-convex terrain — at the cost of extra objective probes
+per iteration, and it requires `f` (passing `None` raises).
 
 Adam's hyperparameters also have a config-dict spelling for sweeps and shared
 configs:
