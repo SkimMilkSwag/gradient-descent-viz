@@ -7,6 +7,7 @@ from gdviz.optim import (
     armijo_alpha,
     benchmark,
     benchmark_table,
+    bfgs,
     cg,
     converged_at_tol,
     gradient_descent,
@@ -744,3 +745,86 @@ def test_cg_history_starts_at_x0():
     assert np.allclose(hist[0], x0)
     for pt in hist[1:]:
         assert np.all(np.isfinite(pt))
+
+
+# --- bfgs: dense-Hessian quasi-Newton ------------------------------------------
+
+
+def test_bfgs_converges_on_quadratic():
+    """BFGS on a 2D quadratic bowl: must land at the minimum."""
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x, hist = bfgs(f, df, [3.0, -2.0], steps=20)
+    assert converged_at_tol(x, [0.0, 0.0])
+    assert len(hist) >= 2
+
+
+def test_bfgs_converges_on_rosenbrock():
+    """The Armijo-guarded BFGS reaches (1, 1) on the non-convex benchmark."""
+    x, hist = bfgs(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=300)
+    assert converged_at_tol(x, [1.0, 1.0])
+    assert len(hist) >= 2
+
+
+def test_bfgs_fewer_iterations_than_plain_gd_on_rosenbrock():
+    """Quasi-Newton directions should beat plain fixed-step descent by a wide margin."""
+    x_bf, hist_bf = bfgs(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=300)
+    assert converged_at_tol(x_bf, [1.0, 1.0])
+    iters_bf = len(hist_bf) - 1
+    _, hist_gd = gradient_descent_vec(
+        None, grad_rosenbrock, [-1.2, 1.0], lr=0.001, steps=30000
+    )
+    iters_gd = len(hist_gd) - 1
+    assert iters_bf < iters_gd / 10
+
+
+def test_bfgs_respects_steps_budget():
+    """With an unreachable tolerance the run must stop at exactly `steps`."""
+    def f(x):
+        return float(np.dot(np.asarray(x), np.asarray(x)))
+
+    x, hist = bfgs(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=3, tol=1e-30)
+    assert len(hist) == 4  # start + min(steps, actual) entries
+
+
+def test_bfgs_nonfinite_gradient_stops():
+    """A gradient that blows up to inf must stop the run without crashing."""
+    calls = {"n": 0}
+
+    def f(x):
+        return float(np.dot(np.asarray(x), np.asarray(x)))
+
+    def df(x):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            return np.array([np.inf, np.nan])
+        return 2.0 * np.asarray(x)
+
+    x, hist = bfgs(f, df, [1.0, 1.0], steps=50)
+    assert len(hist) < 50
+
+
+def test_bfgs_history_starts_at_x0():
+    """The history contract: first entry is the start point, then one per step."""
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x0 = [3.0, -2.0]
+    x, hist = bfgs(f, df, x0, steps=20)
+    assert np.allclose(hist[0], x0)
+    for pt in hist[1:]:
+        assert np.all(np.isfinite(pt))
+
+
+def test_bfgs_curvature_pair_skip_keeps_run_alive():
+    """A y.s <= 0 pair (negative curvature) must not corrupt H_inv: the run
+    still converges on Rosenbrock, whose early steps hit indefinite regions."""
+    x, hist = bfgs(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=300)
+    assert converged_at_tol(x, [1.0, 1.0])

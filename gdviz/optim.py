@@ -309,6 +309,64 @@ def _cg_hess_direction(d, x, df):
     return (g1 - g0) / eps
 
 
+def bfgs(f, df, x0, steps=100, tol=1e-8):
+    """Dense-Hessian BFGS quasi-Newton with a backtracking (Armijo) line search.
+
+    The full-memory sibling of :func:`l_bfgs`: instead of an implicit
+    limited-memory approximation, it maintains the explicit inverse-Hessian
+    approximation ``H_k`` and updates it every iteration with the BFGS formula
+
+        H_{k+1} = (I - s y^T / (y.s)) H_k (I - y s^T / (y.s)) + s s^T / (y.s)
+
+    where ``s = x_{k+1} - x_k`` and ``y = g_{k+1} - g_k``. Pairs with
+    ``y . s <= 0`` carry no curvature information and are skipped (the same
+    rule :func:`l_bfgs` applies). The search direction is ``d = -H_k g``,
+    accepted via :func:`armijo_alpha` so every recorded step decreases the
+    objective — which is what makes it safe on non-convex bowls like
+    Rosenbrock, where a raw Newton step overshoots.
+
+    Cost is O(d^2) memory and O(d^2) per iteration for the two matrix products
+    — fine for the 2D benchmarks here, wasteful for d in the thousands (that's
+    exactly the gap :func:`l_bfgs` closes). Signature and history contract
+    match :func:`l_bfgs`; stops on gradient norm below ``tol``, non-finite
+    values, or the step budget. Returns ``(x_final, history)``.
+    """
+    x = np.asarray(x0, dtype=float).copy()
+    d_dim = len(x)
+    H_inv = np.eye(d_dim)  # inverse-Hessian approximation, starts as identity
+    g = np.asarray(df(x), dtype=float)
+    history = [x.copy()]
+
+    for _ in range(steps):
+        if not np.all(np.isfinite(g)) or np.linalg.norm(g) < tol:
+            break
+
+        d = -H_inv @ g  # quasi-Newton search direction
+        slope = float(np.dot(g, d))
+        if slope >= 0.0 or not np.all(np.isfinite(d)):
+            d = -g  # stale approximation: fall back to steepest descent
+
+        a = armijo_alpha(f, x, d, g, alpha=1.0)
+        x_new = x + a * d
+        g_new = np.asarray(df(x_new), dtype=float)
+        if not np.all(np.isfinite(g_new)):
+            break  # overshot into blowup; stop rather than record garbage
+
+        s = x_new - x
+        y = g_new - g
+        sy = float(np.dot(y, s))
+        if sy > 1e-12:
+            # BFGS inverse-Hessian update (skipped when y.s <= 0: no curvature)
+            I = np.eye(d_dim)
+            rho = 1.0 / sy
+            A = I - rho * np.outer(s, y)
+            H_inv = A @ H_inv @ A.T + rho * np.outer(s, s)
+
+        x, g = x_new, g_new
+        history.append(x.copy())
+    return x, history
+
+
 def _l_bfgs_two_loop(pairs: list, g: np.ndarray) -> np.ndarray:
     """L-BFGS two-loop recursion (Nocedal & Wright, eq. 8.34-8.35).
 
