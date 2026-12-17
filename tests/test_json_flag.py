@@ -102,7 +102,8 @@ def test_cli_json_flag_emits_single_document(tmp_path, monkeypatch, capsys):
     # every method from the default benchmark run is present
     assert set(doc["methods"]) == {
         "gradient_descent", "gd_momentum_0.9", "adam", "rmsprop",
-        "gd_armijo_linesearch", "l_bfgs", "newton_damped", "newton",
+        "gd_armijo_linesearch", "l_bfgs", "cg_fletcher_reeves",
+        "newton_damped", "newton",
     }
     # the table's honest rows carry over: rmsprop stalls, newton wins
     assert doc["methods"]["rmsprop"]["converged"] is False

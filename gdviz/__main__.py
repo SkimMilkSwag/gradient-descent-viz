@@ -5,6 +5,7 @@ import json
 from .adam import adam_vec
 from .rmsprop import rmsprop_vec
 from .optim import (
+    cg,
     gradient_descent,
     gradient_descent_linesearch,
     newton,
@@ -130,6 +131,11 @@ def main(argv=None):
     # should land near Newton's iteration count using only gradients.
     lb_x, lb_hist = l_bfgs(rosenbrock, grad_rosenbrock, x0, steps=300)
     bench_results["l_bfgs"] = (len(lb_hist) - 1, converged_at_tol(lb_x, [1.0, 1.0]))
+    # Conjugate gradient (Fletcher-Reeves): gradient-only like L-BFGS but with
+    # conjugate directions and an overshoot backtrack instead of a full line
+    # search — should land between momentum-GD and L-BFGS on this benchmark.
+    cg_x, cg_hist = cg(rosenbrock, grad_rosenbrock, x0, steps=300)
+    bench_results["cg_fletcher_reeves"] = (len(cg_hist) - 1, converged_at_tol(cg_x, [1.0, 1.0]))
     # Damped (line-search) Newton: same Hessian solves, but the step is
     # shrunk until it satisfies Armijo — so it converges from starts where
     # raw Newton's full step overshoots into the non-convex region.
