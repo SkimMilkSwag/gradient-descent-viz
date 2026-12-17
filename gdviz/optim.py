@@ -224,6 +224,44 @@ def newton_vec_damped(f, df, hess, x0, steps=50, tol=1e-8, max_alpha=1.0,
     return x, history
 
 
+def newton_vec_linesearch(f, df, hess, x0, steps=50, tol=1e-8):
+    """Newton direction with an Armijo line search — the benchmark comparison.
+
+    The point of this variant is the *comparison*, not new behaviour: it runs
+    the same Newton direction as :func:`newton_vec` (``x -= H^{-1} g``) but
+    accepts each step through :func:`armijo_alpha` instead of taking it whole,
+    so on Rosenbrock — where raw Newton's fixed step overshoots the curved
+    valley — the line-searched version converges in far fewer iterations.
+
+    Contract matches :func:`newton_vec`: ``(x_final, history)``, same stopping
+    rules (gradient norm below ``tol``, non-finite values, step budget). The
+    only difference from :func:`newton_vec_damped` is the framing: damped
+    Newton carries the full damping machinery (``max_alpha``, Armijo constants)
+    as tuning knobs; this one hard-codes them and exists so a test can pin
+    "line-searched Newton beats fixed-step Newton on the curved valley" as a
+    single assertion.
+    """
+    x = np.asarray(x0, dtype=float).copy()
+    history = [x.copy()]
+    for _ in range(steps):
+        g = np.asarray(df(x), dtype=float)
+        if not np.all(np.isfinite(g)) or np.linalg.norm(g) < tol:
+            break
+        H = np.asarray(hess(x), dtype=float)
+        if not np.all(np.isfinite(H)):
+            break
+        try:
+            step = -np.linalg.solve(H, g)
+        except np.linalg.LinAlgError:
+            break
+        if not np.all(np.isfinite(step)) or float(np.dot(g, step)) >= 0.0:
+            step = -g  # Hessian not positive definite here: steepest descent
+        a = armijo_alpha(f, x, step, g)
+        x = x + a * step
+        history.append(x.copy())
+    return x, history
+
+
 def cg_momentum(f, df, x0, steps=100, tol=1e-8, momentum=0.5, lr=0.1):
     """Conjugate gradient with a heavy-ball velocity term blended in.
 

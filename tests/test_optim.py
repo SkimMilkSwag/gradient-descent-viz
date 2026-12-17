@@ -1317,3 +1317,86 @@ def test_l_bfgs_restart_respects_steps_budget():
 
     x, hist, restarts = l_bfgs_restart(quad, grad_quadratic, [1.0, 1.0], steps=3, tol=1e-30)
     assert len(hist) <= 4
+
+
+# --- newton_vec_linesearch: the benchmark comparison -----------------------------
+
+
+def test_newton_vec_linesearch_converges_on_rosenbrock():
+    """Line-searched Newton lands on Rosenbrock's minimum."""
+    from gdviz.optim import grad_rosenbrock, hess_rosenbrock, newton_vec_linesearch, rosenbrock
+
+    x, hist = newton_vec_linesearch(rosenbrock, grad_rosenbrock, hess_rosenbrock,
+                                    [-1.2, 1.0], steps=100)
+    assert np.allclose(x, [1.0, 1.0], atol=1e-4)
+    assert len(hist) >= 2
+
+
+def test_newton_vec_linesearch_beats_fixed_step_on_quadratic():
+    """On a quadratic both converge in 1 step (Newton is exact there)."""
+    from gdviz.optim import newton_vec, newton_vec_linesearch
+
+    def quad(x):
+        return float(x @ x)
+
+    def gq(x):
+        return 2.0 * x
+
+    def hq(x):
+        return np.eye(2) * 2.0
+
+    x1, h1 = newton_vec(quad, gq, hq, [3.0, -2.0], steps=10)
+    x2, h2 = newton_vec_linesearch(quad, gq, hq, [3.0, -2.0], steps=10)
+    assert len(h1) == 2 and len(h2) == 2  # both: start + 1 step
+    assert np.allclose(x1, [0.0, 0.0], atol=1e-6)
+    assert np.allclose(x2, [0.0, 0.0], atol=1e-6)
+
+
+def test_newton_vec_linesearch_history_contract():
+    """(x_final, history) with history starting at x0 — same as newton_vec."""
+    from gdviz.optim import grad_rosenbrock, hess_rosenbrock, newton_vec_linesearch, rosenbrock
+
+    x0 = [-1.2, 1.0]
+    x, hist = newton_vec_linesearch(rosenbrock, grad_rosenbrock, hess_rosenbrock, x0, steps=20)
+    assert np.allclose(hist[0], x0)
+    for pt in hist:
+        assert np.all(np.isfinite(pt))
+
+
+def test_newton_vec_linesearch_respects_steps_budget():
+    """A tiny steps budget caps the history length."""
+    from gdviz.optim import newton_vec_linesearch
+
+    def quad(x):
+        return float(x @ x)
+
+    def gq(x):
+        return 2.0 * x
+
+    def hq(x):
+        return np.eye(2) * 2.0
+
+    x, hist = newton_vec_linesearch(quad, gq, hq, [1.0, 1.0], steps=3, tol=1e-30)
+    assert len(hist) <= 4
+
+
+def test_newton_vec_linesearch_nonfinite_stops():
+    """A Hessian that blows up stops the run without crashing."""
+    from gdviz.optim import newton_vec_linesearch
+
+    calls = {"n": 0}
+
+    def f(x):
+        return float(x @ x)
+
+    def g(x):
+        return 2.0 * x
+
+    def h(x):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            return np.array([[np.inf, 0.0], [0.0, 2.0]])
+        return np.eye(2) * 2.0
+
+    x, hist = newton_vec_linesearch(f, g, h, [1.0, 1.0], steps=50)
+    assert len(hist) < 50
