@@ -153,7 +153,10 @@ the momentum-GD row already demonstrates one method over. `cg_polyak` swaps
 the closed-form alpha for an exact line minimization (bracket + golden-section
 search along the conjugate direction): same n-step quadratic solve, but it
 never overshoots on non-convex terrain — at the cost of extra objective probes
-per iteration, and it requires `f` (passing `None` raises).
+per iteration, and it requires `f` (passing `None` raises). `nesterov` is the
+look-ahead heavy-ball: it evaluates the gradient at the point momentum would
+carry us (`grad(x + momentum*v)`), which buys the optimal O(1/k²) rate on
+smooth convex problems where plain heavy-ball only gets O(1/k).
 
 Adam's hyperparameters also have a config-dict spelling for sweeps and shared
 configs:
