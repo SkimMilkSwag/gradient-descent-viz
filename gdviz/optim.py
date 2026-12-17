@@ -374,6 +374,98 @@ def cg(f, df, x0, steps=100, tol=1e-8):
     return x, history
 
 
+def cg_polyak(f, df, x0, steps=100, tol=1e-8):
+    """Conjugate gradient with a Polyak (exact line-minimization) step size.
+
+    The same Fletcher-Reeves conjugate directions as :func:`cg`, but instead of
+    the closed-form ``alpha = (g.g) / (d.H.d)`` it minimizes ``f(x + alpha*d)``
+    over ``alpha`` by golden-section search on a bracketing interval — the
+    classic Polyak step for nonlinear CG. On a quadratic the two agree exactly;
+    on non-convex terrain the line-minimizing variant never overshoots into a
+    worse region, at the cost of extra objective evaluations per iteration.
+
+    ``f`` is required here (the whole point is minimizing along the direction);
+    passing ``None`` raises ValueError. Signature and history contract match
+    :func:`cg` otherwise. Returns ``(x_final, history)``.
+    """
+    if f is None:
+        raise ValueError("cg_polyak needs the objective f (it line-minimizes along d)")
+    x = np.asarray(x0, dtype=float).copy()
+    g = np.asarray(df(x), dtype=float)
+    history = [x.copy()]
+
+    d = -g  # first direction: steepest descent (CG's starting point by definition)
+
+    for _ in range(steps):
+        if not np.all(np.isfinite(g)) or np.linalg.norm(g) < tol:
+            break
+        if not np.all(np.isfinite(d)):
+            break
+
+        # Polyak step: minimize phi(alpha) = f(x + alpha*d) over alpha > 0.
+        # Bracket by doubling from a small initial guess, then golden-section
+        # refine — no Hessian estimate, no closed form, just function probes.
+        alpha = _polyak_line_minimize(f, x, d)
+
+        x_new = x + alpha * d
+        g_new = np.asarray(df(x_new), dtype=float)
+        if not np.all(np.isfinite(g_new)):
+            break
+
+        # Fletcher-Reeves beta (same as cg): restart from steepest descent when
+        # the new gradient stops descending along d.
+        gg_prev = float(np.dot(g, g))
+        gg_new = float(np.dot(g_new, g_new))
+        if float(np.dot(g_new, d)) >= 0.0:
+            d = -g_new
+        else:
+            beta = gg_new / gg_prev if gg_prev > 0.0 else 0.0
+            d = -g_new + beta * d
+
+        x, g = x_new, g_new
+        history.append(x.copy())
+    return x, history
+
+
+def _polyak_line_minimize(f, x, d, lo=1e-8, hi=1.0, max_expand=60):
+    """Minimize ``f(x + alpha*d)`` over ``alpha > 0`` by bracket + golden section.
+
+    Expands the upper bracket by doubling until ``phi(hi) > phi(mid)`` (the
+    minimum is bracketed), then narrows with the golden ratio. Bounded probes
+    keep a diverging objective from expanding forever; if no bracket is found
+    the midpoint of the last expansion is returned as a best effort.
+    """
+    phi = lambda a: float(f(x + a * d))
+
+    # expand until we bracket a minimum: phi must rise on the far side
+    hi = 1e-6
+    for _ in range(max_expand):
+        if phi(hi) >= phi(hi * 0.5):
+            break
+        hi *= 2.0
+    else:
+        return hi * 0.5
+
+    # golden-section search on [lo, hi]
+    inv_phi = (5.0 ** 0.5 - 1.0) / 2.0  # 1/golden ratio ~ 0.618
+    a, b = lo, hi
+    c = b - inv_phi * (b - a)
+    dd = a + inv_phi * (b - a)
+    fc, fd = phi(c), phi(dd)
+    for _ in range(60):
+        if abs(b - a) < 1e-12:
+            break
+        if fc < fd:
+            b, dd, fd = dd, c, fc
+            c = b - inv_phi * (b - a)
+            fc = phi(c)
+        else:
+            a, c, fc = c, dd, fd
+            dd = a + inv_phi * (b - a)
+            fd = phi(dd)
+    return (a + b) / 2.0
+
+
 def cg_scalar(f, df, x0, steps=100, tol=1e-8):
     """Scalar convenience wrapper around :func:`cg` (x is a float).
 

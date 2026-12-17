@@ -10,6 +10,7 @@ from gdviz.optim import (
     bfgs,
     cg,
     cg_momentum,
+    cg_polyak,
     converged_at_tol,
     gradient_descent,
     gradient_descent_linesearch,
@@ -945,3 +946,87 @@ def test_cg_momentum_history_starts_at_x0():
     assert np.allclose(hist[0], x0)
     for pt in hist[1:]:
         assert np.all(np.isfinite(pt))
+
+
+# --- cg_polyak: conjugate gradient with Polyak line-minimization step -----------
+
+
+def test_cg_polyak_solves_quadratic_in_one_step():
+    """On an isotropic bowl the exact line minimization lands in one step."""
+    from gdviz.optim import cg_polyak
+
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x, hist = cg_polyak(f, df, [3.0, -2.0], steps=20)
+    assert converged_at_tol(x, [0.0, 0.0])
+    assert len(hist) == 2  # start + one accepted step
+
+
+def test_cg_polyak_converges_on_rosenbrock():
+    """The line-minimizing variant reaches (1, 1) on the non-convex benchmark."""
+    from gdviz.optim import cg_polyak
+
+    x, hist = cg_polyak(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=500)
+    assert converged_at_tol(x, [1.0, 1.0])
+    assert len(hist) >= 2
+
+
+def test_cg_polyak_requires_objective():
+    """f=None raises: the whole point is minimizing along the direction."""
+    import pytest
+
+    from gdviz.optim import cg_polyak
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    with pytest.raises(ValueError, match="needs the objective f"):
+        cg_polyak(None, df, [1.0])
+
+
+def test_cg_polyak_respects_steps_budget():
+    """With an unreachable tolerance the run must stop at exactly `steps`."""
+    from gdviz.optim import cg_polyak
+
+    x, hist = cg_polyak(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=3, tol=1e-30)
+    assert len(hist) == 4  # start + min(steps, actual) entries
+
+
+def test_cg_polyak_history_starts_at_x0():
+    """The history contract: first entry is the start point, then one per step."""
+    from gdviz.optim import cg_polyak
+
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x0 = [3.0, -2.0]
+    x, hist = cg_polyak(f, df, x0, steps=20)
+    assert np.allclose(hist[0], x0)
+    for pt in hist[1:]:
+        assert np.all(np.isfinite(pt))
+
+
+def test_cg_polyak_nonfinite_gradient_stops():
+    """A gradient that blows up to inf must stop the run without crashing."""
+    from gdviz.optim import cg_polyak
+
+    calls = {"n": 0}
+
+    def f(x):
+        return float(np.dot(np.asarray(x), np.asarray(x)))
+
+    def df(x):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            return np.array([np.inf, np.nan])
+        return 2.0 * np.asarray(x)
+
+    x, hist = cg_polyak(f, df, [1.0, 1.0], steps=50)
+    assert len(hist) < 50
