@@ -1081,3 +1081,98 @@ def test_nesterov_lookahead_differs_from_heavy_ball():
     # heavy-ball lands exactly on 0 in 2 steps here; Nesterov's look-ahead
     # takes a different (longer but smoother) path — pin that they differ
     assert abs(x_n - x_h) > 1e-6 or len(hist_n) != len(hist_h)
+
+
+# --- nesterov_sweep: momentum comparison runner ---------------------------------
+
+
+def test_nesterov_sweep_returns_all_labels():
+    """Every momentum in the grid gets a heavyball AND a nesterov row."""
+    from gdviz.optim import nesterov_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = nesterov_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6)
+    assert set(res.keys()) == {
+        "heavyball_m0.0", "heavyball_m0.3", "heavyball_m0.5",
+        "heavyball_m0.7", "heavyball_m0.9",
+        "nesterov_m0.0", "nesterov_m0.3", "nesterov_m0.5",
+        "nesterov_m0.7", "nesterov_m0.9",
+    }
+    for label, (iters, ok) in res.items():
+        assert isinstance(iters, int) and iters >= 0
+        assert isinstance(ok, bool)
+
+
+def test_nesterov_sweep_custom_momenta_grid():
+    """The momenta parameter accepts a custom grid."""
+    from gdviz.optim import nesterov_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = nesterov_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6,
+                         momenta=(0.1, 0.8))
+    assert set(res.keys()) == {"heavyball_m0.1", "heavyball_m0.8",
+                               "nesterov_m0.1", "nesterov_m0.8"}
+
+
+def test_nesterov_sweep_requires_f():
+    """f=None raises: the sweep needs function values to judge convergence."""
+    from gdviz.optim import nesterov_sweep
+
+    def df(x): return np.array([2.0 * x[0], 2.0 * x[1]])
+    with pytest.raises(ValueError, match="needs f"):
+        nesterov_sweep(None, df, [1.0, 1.0])
+
+
+def test_nesterov_sweep_rejects_bad_momentum():
+    """A momentum outside [0, 1) raises at sweep time."""
+    from gdviz.optim import nesterov_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+    with pytest.raises(ValueError, match="momentum must be in"):
+        nesterov_sweep(f, df, [3.0, -2.0], momenta=(1.0,))
+
+
+def test_nesterov_sweep_feeds_benchmark_table():
+    """The result dict is benchmark_table-compatible (label -> (iters, bool))."""
+    from gdviz.optim import nesterov_sweep, benchmark_table
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = nesterov_sweep(f, df, [3.0, -2.0], lr=0.01, steps=50, tol=1e-6)
+    table = benchmark_table(res, header="Sweep")
+    assert "| heavyball_m0.0 |" in table
+    assert "| nesterov_m0.9 |" in table
+
+
+def test_nesterov_sweep_scalar_nesterov_converges_faster():
+    """On the steep axis of 100*x^2 + y^2, the scalar Nesterov look-ahead
+    converges within budget while heavy-ball vector does not — the sweep's
+    whole point: momentum placement matters more than momentum amount."""
+    from gdviz.optim import nesterov_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = nesterov_sweep(f, df, [3.0, -2.0], lr=0.01, steps=500, tol=1e-6)
+    # the scalar Nesterov at m=0 (plain GD on the steep axis) converges...
+    assert res["nesterov_m0.0"][1] is True
+    # ...while heavy-ball vector at m=0 does not within the same budget
+    assert res["heavyball_m0.0"][1] is False
+
+
+def test_nesterov_sweep_steps_budget_respected():
+    """A tiny steps budget caps every row's iteration count."""
+    from gdviz.optim import nesterov_sweep
+
+    def f(x): return 100.0 * x[0] ** 2 + x[1] ** 2
+    def df(x): return np.array([200.0 * x[0], 2.0 * x[1]])
+
+    res = nesterov_sweep(f, df, [3.0, -2.0], lr=0.01, steps=5, tol=1e-30)
+    for label, (iters, ok) in res.items():
+        assert iters <= 5

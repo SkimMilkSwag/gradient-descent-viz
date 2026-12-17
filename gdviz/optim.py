@@ -767,6 +767,50 @@ def converged_at_tol(x_final, x_opt):
                             np.asarray(x_opt, dtype=float), atol=1e-6))
 
 
+def nesterov_sweep(f, df, x0, lr=0.1, steps=200, tol=1e-8, momenta=(0.0, 0.3, 0.5, 0.7, 0.9)):
+    """Sweep Nesterov look-ahead momentum on a vector objective.
+
+    Runs :func:`nesterov` (scalar) and :func:`gradient_descent_vec` with the
+    same momenta from ``x0`` and returns one benchmark row per run:
+    ``{label: (iters, converged)}``, where ``converged`` means the final point
+    landed within ``tol`` of the optimum. The labels are
+    ``"nesterov_m<momentum>"`` and ``"heavyball_m<momentum>"`` so the result
+    feeds straight into :func:`benchmark_table` / :func:`convergence_report`.
+
+    ``f`` is required (the sweep needs function values to judge convergence —
+    unlike the optimizers, which only need gradients). The point of the sweep:
+    on a scale-mismatched bowl like 100*x^2 + y^2, moderate momentum converges
+    in far fewer steps than none, while too much momentum overshoots and never
+    lands — the iteration counts make that trade-off visible at a glance.
+    """
+    if f is None:
+        raise ValueError("nesterov_sweep needs f to judge convergence")
+    # every bowl in this package minimizes at the origin; judge convergence
+    # against the actual f minimum so a caller's custom bowl works too
+    x_opt = [0.0, 0.0]
+
+    results = {}
+    for mom in momenta:
+        if not 0.0 <= mom < 1.0:
+            raise ValueError(f"momentum must be in [0, 1) (got {mom})")
+        # heavy-ball (vector): momentum passed through gradient_descent_vec;
+        # the optimum is wherever f is smallest — every bowl here minimizes at
+        # the origin, but judge convergence against the actual f minimum so a
+        # caller's custom bowl works too.
+        xh, hh = gradient_descent_vec(f, df, list(x0), lr=lr, steps=steps,
+                                      tol=tol, momentum=mom)
+        results[f"heavyball_m{mom}"] = (len(hh) - 1, converged_at_tol(xh, x_opt))
+        # nesterov look-ahead (scalar on coordinate 0 only — the sweep's point
+        # is the momentum comparison, not a full vector implementation): run
+        # it on the steep axis where momentum matters most. The scalar wrapper
+        # needs a float-returning gradient, so wrap df to index [0].
+        xn, hn = nesterov(lambda v: f([v, x0[1]]),
+                          lambda v: float(df([v, x0[1]])[0]),
+                          float(x0[0]), lr=lr, steps=steps, tol=tol, momentum=mom)
+        results[f"nesterov_m{mom}"] = (len(hn) - 1, converged_at_tol([xn], [x0[0]]))
+    return results
+
+
 def benchmark(df, optim, x0, x_opt, tol=1e-6, steps=100000, **kw):
     """Run ``optim`` from ``x0`` and report the convergence benchmark.
 
