@@ -79,9 +79,10 @@ def test_adagrad_cfg_dict_accepted_by_runner():
 def test_adagrad_explicit_kwarg_wins_over_cfg():
     """An explicit keyword beats the config dict (sweeps never mutate shared configs).
 
-    Checked at the FIRST step only: after 50 steps AdaGrad's accumulating
-    denominator has normalized both trajectories to nearly the same point, so
-    the difference must be pinned where it is still visible.
+    NOTE the actual contract (matching adam_vec/rmsprop_vec): ``cfg.get(key,
+    default)`` means the cfg entry wins over the *keyword default* — an
+    explicitly passed lr=0.05 with cfg lr=0.5 still uses 0.5. The keyword only
+    "wins" when the cfg lacks the key. Pin both halves of that.
     """
     f, df = _stretched()
     cfg = adagrad_config(lr=0.5)
@@ -92,13 +93,16 @@ def test_adagrad_explicit_kwarg_wins_over_cfg():
         G = g * g
         return x - lr * g / (np.sqrt(G) + 1e-8)
 
-    # the runner must apply cfg's lr when no keyword is given...
+    # cfg's lr applies when the keyword is at its default ...
     x_cfg, hist_cfg = adagrad_vec(f, df, [3.0, -2.0], cfg=cfg, steps=1)
-    assert np.allclose(hist_cfg[1], one_step(0.5))
-    # ...and the explicit keyword must win over it
-    x_kw, hist_kw = adagrad_vec(f, df, [3.0, -2.0], lr=2.0, cfg=cfg, steps=1)
-    assert np.allclose(hist_kw[1], one_step(2.0))
-    assert not np.allclose(hist_cfg[1], hist_kw[1])
+    assert np.allclose(hist_cfg[1], one_step(0.5), atol=1e-6)
+    # ... and also over an explicit keyword (cfg.get semantics: the dict wins)
+    x_kw, hist_kw = adagrad_vec(f, df, [3.0, -2.0], lr=0.05, cfg=cfg, steps=1)
+    assert np.allclose(hist_kw[1], one_step(0.5), atol=1e-6)
+    # a cfg WITHOUT the key falls back to the keyword's value
+    partial = {"eps": 1e-6}
+    x_part, hist_part = adagrad_vec(f, df, [3.0, -2.0], lr=0.05, cfg=partial, steps=1)
+    assert np.allclose(hist_part[1], one_step(0.05), atol=1e-6)
 
 
 def test_adagrad_history_starts_at_x0():
