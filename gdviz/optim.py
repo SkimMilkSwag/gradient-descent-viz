@@ -195,6 +195,120 @@ def newton_vec_damped(f, df, hess, x0, steps=50, tol=1e-8, max_alpha=1.0,
     return x, history
 
 
+def cg(f, df, x0, steps=100, tol=1e-8):
+    """Conjugate-gradient solver (Fletcher-Reeves) for vector problems.
+
+    The classic gradient-only method for solving ``df(x) = 0``: each search
+    direction is conjugate to the previous ones with respect to the Hessian,
+    so an n-dimensional quadratic bowl is solved in at most n steps (exact
+    arithmetic — no line search, no Hessian ever formed). The step length uses
+    exact minimization along the current direction, ``alpha = (g.g) / (d.H.d)``,
+    with ``H d`` estimated by a finite gradient difference (:func:`_cg_hess_direction`).
+
+    Fletcher-Reeves beta is ``(g_k . g_k) / (g_{k-1} . g_{k-1})`` — the ratio of
+    consecutive gradient norms squared. On non-quadratic objectives the method
+    restarts from steepest descent whenever the new gradient stops descending
+    along the current direction (``g_new . d >= 0``), the standard safeguard
+    that keeps it competitive without a line search.
+
+    Signature and history contract match :func:`l_bfgs`: ``f`` is the objective
+    (used by the Armijo-style backtrack that guards against overshoot — pass
+    ``None`` when only gradients are available and the backtrack is skipped),
+    ``df`` is the gradient, ``x0`` the start vector. Stops on gradient norm
+    below ``tol``, non-finite gradients/directions, or the step budget. Returns
+    ``(x_final, history)`` — the start point followed by one entry per accepted
+    step.
+    """
+    x = np.asarray(x0, dtype=float).copy()
+    g = np.asarray(df(x), dtype=float)
+    history = [x.copy()]
+
+    d = -g  # first direction: steepest descent (CG's starting point by definition)
+    gg_prev = float(np.dot(g, g))
+
+    for _ in range(steps):
+        if not np.all(np.isfinite(g)) or np.linalg.norm(g) < tol:
+            break
+        if not np.all(np.isfinite(d)):
+            break
+
+        # exact-minimization step length along d: alpha = (g.g) / (d.H.d).
+        # H is never formed; H d comes from a finite gradient difference, which
+        # is exact on a quadratic and a local curvature estimate elsewhere.
+        Hd = _cg_hess_direction(d, x, df)
+        dHd = float(np.dot(d, Hd))
+        if not np.isfinite(dHd) or dHd <= 0.0:
+            # no usable curvature along d (indefinite region of a non-convex
+            # objective): restart from steepest descent instead of breaking —
+            # the same safeguard the beta update uses, one iteration earlier.
+            d = -g
+            gg_prev = float(np.dot(g, g))
+            Hd = _cg_hess_direction(d, x, df)
+            dHd = float(np.dot(d, Hd))
+            if not np.isfinite(dHd) or dHd <= 0.0:
+                break
+        alpha = gg_prev / dHd
+
+        # Guard against overshoot: a huge alpha along a nearly flat direction
+        # can land in a worse region (the classic CG failure on non-quadratic
+        # bowls). Backtrack alpha by halving until f decreases, up to 30
+        # halvings; if none works, restart from steepest descent and let the
+        # next iteration try again. With f=None (gradient-only callers) the
+        # guard is skipped and the exact-minimization alpha is taken as-is.
+        if f is not None:
+            f_x = float(f(x))
+            accepted = False
+            for _ in range(30):
+                x_new = x + alpha * d
+                g_new = np.asarray(df(x_new), dtype=float)
+                if np.all(np.isfinite(g_new)) and float(f(x_new)) < f_x:
+                    accepted = True
+                    break
+                alpha *= 0.5
+            if not accepted:
+                d = -g
+                gg_prev = float(np.dot(g, g))
+                continue
+        else:
+            x_new = x + alpha * d
+            g_new = np.asarray(df(x_new), dtype=float)
+            if not np.all(np.isfinite(g_new)):
+                break
+
+        gg_new = float(np.dot(g_new, g_new))
+        # Fletcher-Reeves beta: ratio of consecutive gradient norms squared.
+        # Restart from steepest descent when the step stopped descending along
+        # d — the standard nonlinear-CG safeguard against stale conjugacy.
+        if float(np.dot(g_new, d)) >= 0.0:
+            d = -g_new
+        else:
+            beta = gg_new / gg_prev if gg_prev > 0.0 else 0.0
+            d = -g_new + beta * d
+
+        x, g = x_new, g_new
+        gg_prev = gg_new
+        history.append(x.copy())
+    return x, history
+
+
+def _cg_hess_direction(d, x, df):
+    """Estimate ``H @ d`` from a finite gradient difference along ``d``.
+
+    CG needs the curvature of the objective along its search direction to
+    compute the exact-minimization step length, but the Fletcher-Reeves
+    variant never forms the Hessian. This approximates ``H d`` as the
+    directional derivative of the gradient: ``(df(x + eps*d) - df(x)) / eps``
+    with a small ``eps``. On a quadratic it is exact; on non-quadratic problems
+    it is a local curvature estimate, which is all the step length needs.
+    """
+    eps = 1e-6
+    g0 = np.asarray(df(x), dtype=float)
+    g1 = np.asarray(df(x + eps * d), dtype=float)
+    if not (np.all(np.isfinite(g0)) and np.all(np.isfinite(g1))):
+        return np.array([np.nan] * len(d))
+    return (g1 - g0) / eps
+
+
 def _l_bfgs_two_loop(pairs: list, g: np.ndarray) -> np.ndarray:
     """L-BFGS two-loop recursion (Nocedal & Wright, eq. 8.34-8.35).
 

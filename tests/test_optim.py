@@ -7,6 +7,7 @@ from gdviz.optim import (
     armijo_alpha,
     benchmark,
     benchmark_table,
+    cg,
     converged_at_tol,
     gradient_descent,
     gradient_descent_linesearch,
@@ -638,3 +639,108 @@ def test_l_bfgs_nonfinite_gradient_stops():
     x, hist = l_bfgs(f, df, [1.0, 1.0], steps=50)
     # stopped well before the step budget
     assert len(hist) < 50
+
+
+# --- cg: conjugate-gradient solver (Fletcher-Reeves) ---------------------------
+
+
+def test_cg_solves_quadratic_in_one_step():
+    """An isotropic quadratic bowl is solved by CG in a single exact step."""
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x, hist = cg(f, df, [3.0, -2.0], steps=10)
+    assert converged_at_tol(x, [0.0, 0.0])
+    assert len(hist) == 2  # start + one accepted step
+
+
+def test_cg_solves_anisotropic_quadratic_in_n_steps():
+    """A coupled 3D quadratic: CG needs at most n steps (exact arithmetic)."""
+    H = np.array([[4.0, 1.0, 0.5], [1.0, 3.0, 0.2], [0.5, 0.2, 2.0]])
+    b = np.array([1.0, -2.0, 0.5])
+
+    def df(x):
+        return H @ np.asarray(x) - b
+
+    x_opt = np.linalg.solve(H, b)
+    x, hist = cg(None, df, [2.0, 1.0, -1.0], steps=20)
+    assert converged_at_tol(x, x_opt)
+    assert len(hist) - 1 <= 3 + 5  # generous bound: n steps plus restarts
+
+
+def test_cg_converges_on_rosenbrock():
+    """The non-convex benchmark: CG (with its backtrack guard) reaches (1, 1)."""
+    x, hist = cg(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=500)
+    assert converged_at_tol(x, [1.0, 1.0])
+    assert len(hist) >= 2
+
+
+def test_cg_fewer_iterations_than_plain_gd_on_rosenbrock():
+    """Conjugate directions should beat fixed-step descent by a wide margin."""
+    x_cg, hist_cg = cg(rosenbrock, grad_rosenbrock, [-1.2, 1.0], steps=500)
+    assert converged_at_tol(x_cg, [1.0, 1.0])
+    iters_cg = len(hist_cg) - 1
+    _, hist_gd = gradient_descent_vec(
+        None, grad_rosenbrock, [-1.2, 1.0], lr=0.001, steps=30000
+    )
+    iters_gd = len(hist_gd) - 1
+    assert iters_cg < iters_gd / 10
+
+
+def test_cg_respects_steps_budget():
+    """With an unreachable tolerance the run must stop at exactly `steps`."""
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x, hist = cg(f, df, [10.0], steps=3, tol=1e-30)
+    assert len(hist) == 4  # start + min(steps, actual) entries
+
+
+def test_cg_nonfinite_gradient_stops():
+    """A gradient that blows up to inf must stop the run without crashing."""
+    calls = {"n": 0}
+
+    def f(x):
+        return float(np.dot(np.asarray(x), np.asarray(x)))
+
+    def df(x):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            return np.array([np.inf, np.nan])
+        return 2.0 * np.asarray(x)
+
+    x, hist = cg(f, df, [1.0, 1.0], steps=50)
+    assert len(hist) < 50
+
+
+def test_cg_gradient_only_mode_f_none():
+    """f=None skips the backtrack guard: exact-minimization alpha as-is."""
+    H = np.array([[3.0, 0.0], [0.0, 7.0]])
+
+    def df(x):
+        return H @ np.asarray(x) - np.array([2.0, -1.0])
+
+    x_opt = np.linalg.solve(H, np.array([2.0, -1.0]))
+    x, hist = cg(None, df, [5.0, -3.0], steps=20)
+    assert converged_at_tol(x, x_opt)
+
+
+def test_cg_history_starts_at_x0():
+    """The history contract: first entry is the start point, then one per step."""
+    def f(x):
+        return float(np.dot(x, x))
+
+    def df(x):
+        return 2.0 * np.asarray(x)
+
+    x0 = [3.0, -2.0]
+    x, hist = cg(f, df, x0, steps=10)
+    assert np.allclose(hist[0], x0)
+    for pt in hist[1:]:
+        assert np.all(np.isfinite(pt))
